@@ -596,4 +596,27 @@ USING (
     )
 );
 
+-- ----------------------------------------------------------------------------
+-- 22. Backfill existing auth.users into public.users if created prior to triggers
+-- ----------------------------------------------------------------------------
+INSERT INTO public.users (id, email, name, phone, role_id, department_id, is_active)
+SELECT 
+    au.id,
+    au.email,
+    COALESCE(au.raw_user_meta_data->>'name', split_part(au.email, '@', 1)),
+    au.raw_user_meta_data->>'phone',
+    CASE 
+        WHEN LOWER(au.email) = LOWER('saad.sayed.ssa@gmail.com') 
+        THEN (SELECT id FROM public.roles WHERE name = 'Admin Office' LIMIT 1)
+        ELSE (SELECT id FROM public.roles WHERE name = 'Admission Applicant' LIMIT 1)
+    END,
+    CASE 
+        WHEN LOWER(au.email) = LOWER('saad.sayed.ssa@gmail.com') 
+        THEN (SELECT id FROM public.departments WHERE name = 'Admin Office' LIMIT 1)
+        ELSE NULL
+    END,
+    TRUE
+FROM auth.users au
+ON CONFLICT (id) DO NOTHING;
+
 COMMIT;

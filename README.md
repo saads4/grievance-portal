@@ -12,6 +12,7 @@ Built strictly according to [`Grievance_Management_Portal_PRD.md`](./Grievance_M
 - **Styling**: Tailwind CSS with a clean, restrained, professional institutional design system (no flashy gradients or excessive animations).
 - **Database & Auth**: Supabase PostgreSQL with strict Row Level Security (RLS) on all tables.
 - **Storage**: Private Supabase Storage bucket (`grievance-documents`) with time-limited signed URL access. The service-role key is never exposed to browser bundles.
+- **Email Delivery (Phase 2)**: [Resend](https://resend.com) with bespoke DJSCE navy-blue and white responsive HTML email templates, automatic recipient routing, multi-layer deduplication, and non-blocking asynchronous dispatch.
 - **Role-Based Access Control (RBAC)**: Database-driven via `public.roles`, `public.permissions`, and `public.role_permissions` mapping tables with explicit capability checks (`has_permission`), avoiding hardcoded role names in business logic.
 
 ---
@@ -30,14 +31,43 @@ Built strictly according to [`Grievance_Management_Portal_PRD.md`](./Grievance_M
 
 ---
 
+## Phase 2: Email Notifications System
+
+### 1. Delivery Architecture & Principles
+- **Delivery Provider**: Resend (`resend` npm package).
+- **Branded HTML Templates**: DJSCE institutional navy-blue (`#073B78`) and white theme matching college aesthetic, completely responsive and Outlook/Gmail/Apple Mail compatible.
+- **Non-Blocking Execution**: Email dispatches run asynchronously after database mutations succeed. Network or provider errors are safely logged and will **never undo or fail** grievance submissions or status updates.
+- **Duplicate Prevention**: Dual-layer deduplication (in-memory short-window TTL cache plus persistent database deduplication keys).
+
+### 2. Notification Triggers & Scenarios
+1. **On Grievance Submission**:
+   - **To Applicant**: Official registration confirmation, unique tracking reference number (`GRV-YYYYMM-XXXX`), grievance summary, next steps, and online tracking link.
+   - **To Admin Office**: Triage & queue alert with applicant details, priority level, department destination, and direct link to `/staff/[id]`.
+   - **To Respective Department**: Department action alert notifying staff (e.g. Software Team or Accounts & Finance) to review submitted evidence.
+2. **On Status Change**:
+   - **To Applicant**: Notifies applicant whenever status transitions (e.g., `submitted` &rarr; `under_review`, `under_review` &rarr; `resolved`, `awaiting_information`, etc.). Details include:
+     - Previous status
+     - New status
+     - Grievance ID / Reference number
+     - Recorded staff remarks / instructions
+     - Deep link to case page
+
+### 3. Testing & Diagnostics Panel
+An interactive test panel is available in the Staff Portal at `/staff/audit-logs`. Staff can:
+1. Verify if `RESEND_API_KEY` is detected and configured.
+2. Select any of the 4 notification scenarios to test.
+3. Enter any recipient email address and trigger an immediate test dispatch.
+
+---
+
 ## Setup & Local Installation
 
 ### 1. Database Setup in Supabase
 When creating your project in [Supabase](https://supabase.com):
 1. Navigate to **SQL Editor** in the Supabase Dashboard.
-2. Open and copy the contents of [`db/complete_setup.sql`](./db/complete_setup.sql).
+2. Open and copy the contents of [`db/complete_setup.sql`](./db/complete_setup.sql) (and optionally [`db/phase2_email_notifications.sql`](./db/phase2_email_notifications.sql) for persistent notification logging).
 3. Run the SQL script. This executes:
-   - Base schema tables (`departments`, `roles`, `permissions`, `role_permissions`, `users`, `grievance_types`, `grievances`, `grievance_documents`, `grievance_corrections`, `grievance_comments`, `grievance_status_history`).
+   - Base schema tables (`departments`, `roles`, `permissions`, `role_permissions`, `users`, `grievance_types`, `grievances`, `grievance_documents`, `grievance_corrections`, `grievance_comments`, `grievance_status_history`, and `notification_logs`).
    - Automated reference number generator (`GRV-YYYYMM-XXXX`).
    - Automated user onboarding trigger on `auth.users` (assigns initial Admin Office role to `saad.sayed.ssa@gmail.com` and Admission Applicant to all others).
    - Strict Row Level Security (RLS) policies on all tables.
@@ -47,12 +77,21 @@ When creating your project in [Supabase](https://supabase.com):
 Create `.env.local` in the project root:
 
 ```env
+# Supabase Configuration
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
 SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
 
 # Initial Admin Email
 INITIAL_ADMIN_EMAIL=saad.sayed.ssa@gmail.com
+
+# Phase 2: Resend Email Delivery
+# Obtain from https://resend.com/api-keys
+RESEND_API_KEY=re_your_api_key_here
+# Resend verified sender or test default:
+EMAIL_FROM="DJSCE Grievance Portal <onboarding@resend.dev>"
+ADMIN_OFFICE_EMAIL=saad.sayed.ssa@gmail.com
+NEXT_PUBLIC_APP_URL=http://localhost:3000
 ```
 
 ### 3. Run Locally

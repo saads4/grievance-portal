@@ -124,7 +124,14 @@ export default function NewGrievancePage() {
         return;
       }
 
-      // 1. Identify destination department from selected grievance type
+      // 1. Ensure user profile exists in public.users (satisfies grievances_raised_by_fkey)
+      try {
+        await fetch('/api/auth/sync-profile', { method: 'POST' });
+      } catch (syncErr) {
+        console.warn('Sync profile check skipped:', syncErr);
+      }
+
+      // 2. Identify destination department from selected grievance type
       const currentType = types.find((t) => t.id === selectedTypeId);
       const departmentId = currentType?.department_id || null;
 
@@ -134,7 +141,7 @@ export default function NewGrievancePage() {
         finalDescription = `[PAYMENT CONTEXT]\nTransaction Ref: ${transactionRef}\nPayment Date: ${paymentDate || 'Not specified'}\nAmount: INR ${paymentAmount}\nMode: ${paymentMode}\n\n[DESCRIPTION]\n${description.trim()}`;
       }
 
-      // 2. Insert main grievance record
+      // 3. Insert main grievance record
       const { data: grievance, error: grievanceError } = await supabase
         .from('grievances')
         .insert({
@@ -205,7 +212,21 @@ export default function NewGrievancePage() {
         remarks: 'Grievance submitted by applicant with supporting evidence.',
       });
 
-      // 7. Route to case detail view
+      // 7. Trigger Phase 2 Email Notifications (applicant, Admin Office, department)
+      // Fire-and-forget: notification issues never block or undo successful grievance submission
+      try {
+        fetch('/api/notifications/submission', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ grievanceId: grievance.id }),
+        }).catch((notifyErr) => {
+          console.warn('[Notifications] Non-blocking submission email dispatch failed:', notifyErr);
+        });
+      } catch (notifyErr) {
+        console.warn('[Notifications] Exception initiating submission notifications:', notifyErr);
+      }
+
+      // 8. Route to case detail view
       router.push(`/applicant/${grievance.id}`);
     } catch (err) {
       console.error('Error submitting grievance:', err);

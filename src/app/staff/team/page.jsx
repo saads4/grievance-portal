@@ -225,7 +225,7 @@ export default function StaffTeamManagementPage() {
                         <Badge variant="primary">{member.roles?.name}</Badge>
                       </td>
                       <td className="py-3 px-4 text-slate-600">
-                        {member.departments?.name || 'Central Administration'}
+                        {member.departments?.name || '—'}
                       </td>
                       <td className="py-3 px-4">
                         {member.is_active ? (

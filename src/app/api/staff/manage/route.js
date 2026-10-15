@@ -27,7 +27,7 @@ export async function GET() {
       return NextResponse.json({ error: 'Forbidden: Insufficient privileges' }, { status: 403 });
     }
 
-    // Fetch all current staff members
+    // Fetch all current staff members (strictly staff roles: Admin Office, Software Team, Accountant)
     const { data: staffUsers, error } = await supabase
       .from('users')
       .select(`
@@ -37,7 +37,7 @@ export async function GET() {
         phone,
         is_active,
         created_at,
-        roles:role_id (
+        roles:role_id!inner (
           id,
           name,
           description
@@ -47,7 +47,7 @@ export async function GET() {
           name
         )
       `)
-      .neq('roles.name', 'Admission Applicant');
+      .in('roles.name', ['Admin Office', 'Software Team', 'Accountant']);
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });

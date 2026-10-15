@@ -320,13 +320,32 @@ export default function StaffGrievanceDetailPage() {
 
       // 3. Record status transition if changed from submitted -> under_review
       if (grievance.status === 'submitted') {
+        const triageRemarks = assignmentRemarks.trim() || 'Triage completed; routed to department';
         await supabase.from('grievance_status_history').insert({
           grievance_id: id,
           old_status: 'submitted',
           new_status: 'under_review',
           changed_by: userProfile.id,
-          remarks: assignmentRemarks.trim() || 'Triage completed; routed to department',
+          remarks: triageRemarks,
         });
+
+        // Trigger Phase 2 status update email notification to applicant (non-blocking)
+        try {
+          fetch('/api/notifications/status-change', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              grievanceId: id,
+              oldStatus: 'submitted',
+              newStatus: 'under_review',
+              remarks: triageRemarks,
+            }),
+          }).catch((notifyErr) => {
+            console.warn('[Notifications] Non-blocking status notification failed:', notifyErr);
+          });
+        } catch (notifyErr) {
+          console.warn('[Notifications] Exception initiating status notification:', notifyErr);
+        }
       }
 
       setAssignModalOpen(false);
@@ -346,6 +365,7 @@ export default function StaffGrievanceDetailPage() {
 
     try {
       const isResolved = newStatus === 'resolved';
+      const appliedRemarks = statusRemarks.trim() || `Status updated to ${newStatus}`;
 
       const { error } = await supabase
         .from('grievances')
@@ -364,8 +384,26 @@ export default function StaffGrievanceDetailPage() {
         old_status: grievance.status,
         new_status: newStatus,
         changed_by: userProfile.id,
-        remarks: statusRemarks.trim() || `Status updated to ${newStatus}`,
+        remarks: appliedRemarks,
       });
+
+      // Trigger Phase 2 status update email notification to applicant (non-blocking)
+      try {
+        fetch('/api/notifications/status-change', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            grievanceId: id,
+            oldStatus: grievance.status,
+            newStatus: newStatus,
+            remarks: appliedRemarks,
+          }),
+        }).catch((notifyErr) => {
+          console.warn('[Notifications] Non-blocking status notification failed:', notifyErr);
+        });
+      } catch (notifyErr) {
+        console.warn('[Notifications] Exception initiating status notification:', notifyErr);
+      }
 
       setStatusModalOpen(false);
       setStatusRemarks('');

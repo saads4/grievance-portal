@@ -32,6 +32,9 @@ export default function ApplicantDashboard() {
 
         if (!user) return;
 
+        // Background profile sync if user was created before SQL trigger
+        fetch('/api/auth/sync-profile', { method: 'POST' }).catch(() => {});
+
         const { data, error } = await supabase
           .from('grievances')
           .select(`
