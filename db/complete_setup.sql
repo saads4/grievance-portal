@@ -1,0 +1,599 @@
+-- ============================================================================
+-- College Admission Grievance Management Portal - Complete Supabase Setup
+-- Source of Truth: PRD & db/schema.sql
+-- ============================================================================
+
+BEGIN;
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+-- ----------------------------------------------------------------------------
+-- 1. Departments Table
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.departments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name VARCHAR(150) NOT NULL UNIQUE,
+    description TEXT,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- ----------------------------------------------------------------------------
+-- 2. Roles Table
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.roles (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name VARCHAR(100) NOT NULL UNIQUE,
+    description TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- ----------------------------------------------------------------------------
+-- 3. Explicit Permissions Table (Extensible, Database-Driven RBAC)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.permissions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    code VARCHAR(100) NOT NULL UNIQUE,
+    name VARCHAR(150) NOT NULL,
+    description TEXT
+);
+
+-- ----------------------------------------------------------------------------
+-- 4. Role Permissions Mapping Table
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.role_permissions (
+    role_id UUID NOT NULL REFERENCES public.roles(id) ON DELETE CASCADE,
+    permission_id UUID NOT NULL REFERENCES public.permissions(id) ON DELETE CASCADE,
+    PRIMARY KEY (role_id, permission_id)
+);
+
+-- ----------------------------------------------------------------------------
+-- 5. Users Table (Linked to Supabase auth.users)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.users (
+    id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+    email VARCHAR(320) NOT NULL UNIQUE,
+    name VARCHAR(200) NOT NULL,
+    phone VARCHAR(30),
+    role_id UUID NOT NULL REFERENCES public.roles(id) ON DELETE RESTRICT,
+    department_id UUID REFERENCES public.departments(id) ON DELETE SET NULL,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- ----------------------------------------------------------------------------
+-- 6. Grievance Types Table
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.grievance_types (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name VARCHAR(150) NOT NULL,
+    description TEXT,
+    department_id UUID REFERENCES public.departments(id) ON DELETE SET NULL,
+    CONSTRAINT uq_grievance_types_name_department UNIQUE (name, department_id)
+);
+
+-- ----------------------------------------------------------------------------
+-- 7. Tracking Reference Number Sequence
+-- ----------------------------------------------------------------------------
+CREATE SEQUENCE IF NOT EXISTS public.grievance_reference_seq START 1;
+
+-- ----------------------------------------------------------------------------
+-- 8. Grievances Table
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.grievances (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    reference_number VARCHAR(50) UNIQUE NOT NULL,
+    raised_by UUID NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+    type_id UUID NOT NULL REFERENCES public.grievance_types(id) ON DELETE RESTRICT,
+    subject VARCHAR(250) NOT NULL,
+    description TEXT NOT NULL,
+    status VARCHAR(50) NOT NULL DEFAULT 'submitted',
+    priority VARCHAR(30) NOT NULL DEFAULT 'medium',
+    current_department_id UUID REFERENCES public.departments(id) ON DELETE SET NULL,
+    current_assignee_id UUID REFERENCES public.users(id) ON DELETE SET NULL,
+    submitted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    resolved_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT chk_grievances_status CHECK (
+        status IN ('draft', 'submitted', 'under_review', 'in_progress',
+                   'awaiting_information', 'resolved', 'rejected', 'closed', 'reopened')
+    ),
+    CONSTRAINT chk_grievances_priority CHECK (
+        priority IN ('low', 'medium', 'high', 'urgent')
+    ),
+    CONSTRAINT chk_grievances_resolution_time CHECK (
+        resolved_at IS NULL OR resolved_at >= submitted_at
+    )
+);
+
+-- ----------------------------------------------------------------------------
+-- 9. Grievance Assignments Table
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.grievance_assignments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    grievance_id UUID NOT NULL REFERENCES public.grievances(id) ON DELETE CASCADE,
+    assigned_to UUID NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+    assigned_by UUID NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+    assigned_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    started_at TIMESTAMPTZ,
+    completed_at TIMESTAMPTZ,
+    status VARCHAR(50) NOT NULL DEFAULT 'assigned',
+    remarks TEXT,
+    CONSTRAINT chk_grievance_assignments_status CHECK (
+        status IN ('assigned', 'accepted', 'in_progress', 'completed', 'reassigned', 'cancelled')
+    ),
+    CONSTRAINT chk_grievance_assignment_times CHECK (
+        completed_at IS NULL OR started_at IS NULL OR completed_at >= started_at
+    )
+);
+
+-- ----------------------------------------------------------------------------
+-- 10. Grievance Approvals Table
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.grievance_approvals (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    grievance_id UUID NOT NULL REFERENCES public.grievances(id) ON DELETE CASCADE,
+    approver_id UUID NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+    approval_level INTEGER NOT NULL,
+    decision VARCHAR(30) NOT NULL DEFAULT 'pending',
+    remarks TEXT,
+    decided_at TIMESTAMPTZ,
+    CONSTRAINT chk_grievance_approval_level CHECK (approval_level > 0),
+    CONSTRAINT chk_grievance_approval_decision CHECK (
+        decision IN ('pending', 'approved', 'rejected', 'returned')
+    ),
+    CONSTRAINT uq_grievance_approval_level UNIQUE (grievance_id, approval_level)
+);
+
+-- ----------------------------------------------------------------------------
+-- 11. Grievance Documents Table
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.grievance_documents (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    grievance_id UUID NOT NULL REFERENCES public.grievances(id) ON DELETE CASCADE,
+    document_type VARCHAR(100) NOT NULL,
+    file_name VARCHAR(255) NOT NULL,
+    storage_path TEXT NOT NULL,
+    uploaded_by UUID NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+    verification_status VARCHAR(30) NOT NULL DEFAULT 'pending',
+    verified_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
+    verified_at TIMESTAMPTZ,
+    verification_notes TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT chk_grievance_document_verification CHECK (
+        verification_status IN ('pending', 'verified', 'rejected')
+    )
+);
+
+-- ----------------------------------------------------------------------------
+-- 12. Grievance Corrections Table (Personal Detail Corrections)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.grievance_corrections (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    grievance_id UUID NOT NULL REFERENCES public.grievances(id) ON DELETE CASCADE,
+    field_name VARCHAR(100) NOT NULL,
+    old_value TEXT,
+    requested_value TEXT NOT NULL,
+    approved_value TEXT,
+    status VARCHAR(30) NOT NULL DEFAULT 'pending',
+    requested_by UUID NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+    approved_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
+    approved_at TIMESTAMPTZ,
+    implemented_at TIMESTAMPTZ,
+    implemented_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
+    remarks TEXT,
+    CONSTRAINT chk_grievance_correction_status CHECK (
+        status IN ('pending', 'approved', 'rejected', 'implemented', 'cancelled')
+    )
+);
+
+-- ----------------------------------------------------------------------------
+-- 13. Grievance Comments Table (Internal vs Applicant-Visible)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.grievance_comments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    grievance_id UUID NOT NULL REFERENCES public.grievances(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+    comment TEXT NOT NULL,
+    is_internal BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- ----------------------------------------------------------------------------
+-- 14. Grievance Status History Table (Audit Trail)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.grievance_status_history (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    grievance_id UUID NOT NULL REFERENCES public.grievances(id) ON DELETE CASCADE,
+    old_status VARCHAR(50),
+    new_status VARCHAR(50) NOT NULL,
+    changed_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
+    remarks TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- ----------------------------------------------------------------------------
+-- 15. Indexes for High-Performance Queries
+-- ----------------------------------------------------------------------------
+CREATE INDEX IF NOT EXISTS idx_users_role_id ON public.users(role_id);
+CREATE INDEX IF NOT EXISTS idx_users_department_id ON public.users(department_id);
+CREATE INDEX IF NOT EXISTS idx_grievance_types_department_id ON public.grievance_types(department_id);
+CREATE INDEX IF NOT EXISTS idx_grievances_raised_by ON public.grievances(raised_by);
+CREATE INDEX IF NOT EXISTS idx_grievances_type_id ON public.grievances(type_id);
+CREATE INDEX IF NOT EXISTS idx_grievances_status ON public.grievances(status);
+CREATE INDEX IF NOT EXISTS idx_grievances_priority ON public.grievances(priority);
+CREATE INDEX IF NOT EXISTS idx_grievances_current_department ON public.grievances(current_department_id);
+CREATE INDEX IF NOT EXISTS idx_grievances_current_assignee ON public.grievances(current_assignee_id);
+CREATE INDEX IF NOT EXISTS idx_grievances_submitted_at ON public.grievances(submitted_at DESC);
+CREATE INDEX IF NOT EXISTS idx_grievances_reference_number ON public.grievances(reference_number);
+CREATE INDEX IF NOT EXISTS idx_assignments_grievance_id ON public.grievance_assignments(grievance_id);
+CREATE INDEX IF NOT EXISTS idx_assignments_assigned_to ON public.grievance_assignments(assigned_to);
+CREATE INDEX IF NOT EXISTS idx_approvals_grievance_id ON public.grievance_approvals(grievance_id);
+CREATE INDEX IF NOT EXISTS idx_approvals_approver_id ON public.grievance_approvals(approver_id);
+CREATE INDEX IF NOT EXISTS idx_documents_grievance_id ON public.grievance_documents(grievance_id);
+CREATE INDEX IF NOT EXISTS idx_corrections_grievance_id ON public.grievance_corrections(grievance_id);
+CREATE INDEX IF NOT EXISTS idx_comments_grievance_created ON public.grievance_comments(grievance_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_status_history_grievance_created ON public.grievance_status_history(grievance_id, created_at);
+
+-- ----------------------------------------------------------------------------
+-- 16. Helper Functions for RBAC & Permissions
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.has_permission(lookup_user_id UUID, perm_code TEXT)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.users u
+    JOIN public.role_permissions rp ON rp.role_id = u.role_id
+    JOIN public.permissions p ON p.id = rp.permission_id
+    WHERE u.id = lookup_user_id
+      AND u.is_active = TRUE
+      AND p.code = perm_code
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.is_staff(lookup_user_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.users u
+    JOIN public.roles r ON r.id = u.role_id
+    WHERE u.id = lookup_user_id
+      AND u.is_active = TRUE
+      AND r.name != 'Admission Applicant'
+  );
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 17. Reference Number Trigger Function
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.set_grievance_reference_number()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF NEW.reference_number IS NULL OR NEW.reference_number = '' THEN
+        NEW.reference_number := 'GRV-' || to_char(now(), 'YYYYMM') || '-' || lpad(nextval('public.grievance_reference_seq')::text, 4, '0');
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_set_grievance_reference ON public.grievances;
+CREATE TRIGGER trg_set_grievance_reference
+BEFORE INSERT ON public.grievances
+FOR EACH ROW
+EXECUTE FUNCTION public.set_grievance_reference_number();
+
+-- ----------------------------------------------------------------------------
+-- 18. Automatic User Registration Trigger on auth.users
+-- Automatically assigns Admin Office to initial admin, else Admission Applicant
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.handle_new_auth_user()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    target_role_id UUID;
+    target_department_id UUID;
+    user_name TEXT;
+    user_phone TEXT;
+BEGIN
+    user_name := COALESCE(NEW.raw_user_meta_data->>'name', split_part(NEW.email, '@', 1));
+    user_phone := NEW.raw_user_meta_data->>'phone';
+
+    -- Initial Admin assignment for saad.sayed.ssa@gmail.com
+    IF LOWER(NEW.email) = LOWER('saad.sayed.ssa@gmail.com') THEN
+        SELECT id INTO target_role_id FROM public.roles WHERE name = 'Admin Office' LIMIT 1;
+        SELECT id INTO target_department_id FROM public.departments WHERE name = 'Admin Office' LIMIT 1;
+    ELSE
+        -- All other signups default to Admission Applicant (zero manual applicant onboarding required)
+        SELECT id INTO target_role_id FROM public.roles WHERE name = 'Admission Applicant' LIMIT 1;
+        target_department_id := NULL;
+    END IF;
+
+    INSERT INTO public.users (id, email, name, phone, role_id, department_id, is_active)
+    VALUES (NEW.id, NEW.email, user_name, user_phone, target_role_id, target_department_id, TRUE)
+    ON CONFLICT (id) DO UPDATE
+    SET email = EXCLUDED.email,
+        name = COALESCE(EXCLUDED.name, public.users.name),
+        updated_at = now();
+
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
+CREATE TRIGGER on_auth_user_created
+AFTER INSERT ON auth.users
+FOR EACH ROW
+EXECUTE FUNCTION public.handle_new_auth_user();
+
+-- ----------------------------------------------------------------------------
+-- 19. Initial Essential Configuration & Lookups (Zero Fake/Seeded Users)
+-- ----------------------------------------------------------------------------
+-- Standard Departments
+INSERT INTO public.departments (name, description) VALUES
+    ('Admin Office', 'Central administration, triage, routing and audit monitoring'),
+    ('Software Team', 'Technical system operations, document verification and correction implementation'),
+    ('Accounts & Finance', 'Payment verification, transaction auditing and fee reconciliation')
+ON CONFLICT (name) DO NOTHING;
+
+-- Standard Roles
+INSERT INTO public.roles (name, description) VALUES
+    ('Admin Office', 'Triage, assignment, queue oversight and grievance auditing'),
+    ('Software Team', 'Personal detail corrections, document verification and implementation'),
+    ('Accountant', 'Payment disputes, transaction audit and financial resolution'),
+    ('Admission Applicant', 'External applicant raising and tracking admission grievances')
+ON CONFLICT (name) DO NOTHING;
+
+-- Granular Explicit Permissions
+INSERT INTO public.permissions (code, name, description) VALUES
+    ('grievances:view_all', 'View All Grievances', 'Can view all grievances across departments'),
+    ('grievances:assign', 'Assign Grievance', 'Can assign or reassign grievances to staff'),
+    ('grievances:verify_docs', 'Verify Evidence', 'Can mark uploaded documents as verified or rejected'),
+    ('grievances:approve_correction', 'Approve Correction', 'Can approve or reject requested field corrections'),
+    ('grievances:implement_correction', 'Implement Correction', 'Can mark approved corrections as implemented'),
+    ('grievances:review_payment', 'Review Payment Grievance', 'Can review payment proof and record accountant findings'),
+    ('grievances:add_internal_comment', 'Add Internal Notes', 'Can post internal staff-only comments'),
+    ('grievances:change_status', 'Update Grievance Status', 'Can transition grievance status'),
+    ('grievances:view_audit_logs', 'View Audit History', 'Can inspect audit logs and full transition history'),
+    ('staff:manage', 'Manage Staff Accounts', 'Can assign and manage the 4 staff accounts')
+ON CONFLICT (code) DO NOTHING;
+
+-- Map Explicit Permissions to Roles
+-- Admin Office Permissions
+INSERT INTO public.role_permissions (role_id, permission_id)
+SELECT r.id, p.id
+FROM public.roles r, public.permissions p
+WHERE r.name = 'Admin Office'
+  AND p.code IN (
+      'grievances:view_all',
+      'grievances:assign',
+      'grievances:add_internal_comment',
+      'grievances:view_audit_logs',
+      'staff:manage'
+  )
+ON CONFLICT DO NOTHING;
+
+-- Software Team Permissions
+INSERT INTO public.role_permissions (role_id, permission_id)
+SELECT r.id, p.id
+FROM public.roles r, public.permissions p
+WHERE r.name = 'Software Team'
+  AND p.code IN (
+      'grievances:view_all',
+      'grievances:verify_docs',
+      'grievances:approve_correction',
+      'grievances:implement_correction',
+      'grievances:add_internal_comment',
+      'grievances:change_status'
+  )
+ON CONFLICT DO NOTHING;
+
+-- Accountant Permissions
+INSERT INTO public.role_permissions (role_id, permission_id)
+SELECT r.id, p.id
+FROM public.roles r, public.permissions p
+WHERE r.name = 'Accountant'
+  AND p.code IN (
+      'grievances:view_all',
+      'grievances:review_payment',
+      'grievances:verify_docs',
+      'grievances:add_internal_comment',
+      'grievances:change_status'
+  )
+ON CONFLICT DO NOTHING;
+
+-- Standard Grievance Types mapped to responsible department
+INSERT INTO public.grievance_types (name, description, department_id)
+SELECT 'Personal Detail Correction', 'Requests to correct personal, academic, or category information', d.id
+FROM public.departments d WHERE d.name = 'Software Team'
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.grievance_types (name, description, department_id)
+SELECT 'Payment-Related Issue', 'Issues concerning admission fees, failed transactions, duplicate charges, or refunds', d.id
+FROM public.departments d WHERE d.name = 'Accounts & Finance'
+ON CONFLICT DO NOTHING;
+
+-- ----------------------------------------------------------------------------
+-- 20. Row Level Security (RLS) Policies
+-- ----------------------------------------------------------------------------
+ALTER TABLE public.departments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.roles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.permissions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.role_permissions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.grievance_types ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.grievances ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.grievance_assignments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.grievance_approvals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.grievance_documents ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.grievance_corrections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.grievance_comments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.grievance_status_history ENABLE ROW LEVEL SECURITY;
+
+-- Read policies for metadata
+CREATE POLICY "Allow authenticated read departments" ON public.departments
+    FOR SELECT TO authenticated USING (true);
+
+CREATE POLICY "Allow authenticated read roles" ON public.roles
+    FOR SELECT TO authenticated USING (true);
+
+CREATE POLICY "Allow authenticated read permissions" ON public.permissions
+    FOR SELECT TO authenticated USING (true);
+
+CREATE POLICY "Allow authenticated read role_permissions" ON public.role_permissions
+    FOR SELECT TO authenticated USING (true);
+
+CREATE POLICY "Allow authenticated read grievance_types" ON public.grievance_types
+    FOR SELECT TO authenticated USING (true);
+
+-- Users Table Policies
+CREATE POLICY "Users can read own profile" ON public.users
+    FOR SELECT TO authenticated
+    USING (id = auth.uid() OR public.is_staff(auth.uid()));
+
+CREATE POLICY "Users can update own basic profile" ON public.users
+    FOR UPDATE TO authenticated
+    USING (id = auth.uid())
+    WITH CHECK (id = auth.uid());
+
+CREATE POLICY "Staff managers can update staff roles" ON public.users
+    FOR UPDATE TO authenticated
+    USING (public.has_permission(auth.uid(), 'staff:manage'));
+
+-- Grievances Table Policies
+CREATE POLICY "Applicants read own grievances, staff read all" ON public.grievances
+    FOR SELECT TO authenticated
+    USING (raised_by = auth.uid() OR public.has_permission(auth.uid(), 'grievances:view_all'));
+
+CREATE POLICY "Applicants can create grievances" ON public.grievances
+    FOR INSERT TO authenticated
+    WITH CHECK (raised_by = auth.uid());
+
+CREATE POLICY "Staff can update grievances" ON public.grievances
+    FOR UPDATE TO authenticated
+    USING (public.has_permission(auth.uid(), 'grievances:view_all'));
+
+-- Grievance Documents Policies
+CREATE POLICY "Applicants read own documents, staff read all" ON public.grievance_documents
+    FOR SELECT TO authenticated
+    USING (uploaded_by = auth.uid() OR public.has_permission(auth.uid(), 'grievances:view_all'));
+
+CREATE POLICY "Applicants and staff can upload documents" ON public.grievance_documents
+    FOR INSERT TO authenticated
+    WITH CHECK (uploaded_by = auth.uid() OR public.has_permission(auth.uid(), 'grievances:view_all'));
+
+CREATE POLICY "Authorized staff can verify documents" ON public.grievance_documents
+    FOR UPDATE TO authenticated
+    USING (public.has_permission(auth.uid(), 'grievances:verify_docs'));
+
+-- Grievance Comments Policies
+CREATE POLICY "Comments visibility policy" ON public.grievance_comments
+    FOR SELECT TO authenticated
+    USING (
+        (is_internal = FALSE AND grievance_id IN (SELECT id FROM public.grievances WHERE raised_by = auth.uid()))
+        OR
+        public.has_permission(auth.uid(), 'grievances:view_all')
+    );
+
+CREATE POLICY "Insert comments policy" ON public.grievance_comments
+    FOR INSERT TO authenticated
+    WITH CHECK (
+        (user_id = auth.uid() AND is_internal = FALSE AND grievance_id IN (SELECT id FROM public.grievances WHERE raised_by = auth.uid()))
+        OR
+        (user_id = auth.uid() AND public.has_permission(auth.uid(), 'grievances:add_internal_comment'))
+    );
+
+-- Grievance Corrections Policies
+CREATE POLICY "Corrections read policy" ON public.grievance_corrections
+    FOR SELECT TO authenticated
+    USING (
+        grievance_id IN (SELECT id FROM public.grievances WHERE raised_by = auth.uid())
+        OR
+        public.has_permission(auth.uid(), 'grievances:view_all')
+    );
+
+CREATE POLICY "Corrections insert policy" ON public.grievance_corrections
+    FOR INSERT TO authenticated
+    WITH CHECK (
+        grievance_id IN (SELECT id FROM public.grievances WHERE raised_by = auth.uid())
+        OR
+        public.has_permission(auth.uid(), 'grievances:view_all')
+    );
+
+CREATE POLICY "Corrections update policy" ON public.grievance_corrections
+    FOR UPDATE TO authenticated
+    USING (
+        public.has_permission(auth.uid(), 'grievances:approve_correction')
+        OR
+        public.has_permission(auth.uid(), 'grievances:implement_correction')
+    );
+
+-- Grievance Assignments Policies
+CREATE POLICY "Assignments read policy" ON public.grievance_assignments
+    FOR SELECT TO authenticated
+    USING (public.has_permission(auth.uid(), 'grievances:view_all'));
+
+CREATE POLICY "Assignments insert/update policy" ON public.grievance_assignments
+    FOR ALL TO authenticated
+    USING (public.has_permission(auth.uid(), 'grievances:assign') OR assigned_to = auth.uid());
+
+-- Grievance Approvals Policies
+CREATE POLICY "Approvals read policy" ON public.grievance_approvals
+    FOR SELECT TO authenticated
+    USING (public.has_permission(auth.uid(), 'grievances:view_all'));
+
+CREATE POLICY "Approvals write policy" ON public.grievance_approvals
+    FOR ALL TO authenticated
+    USING (public.has_permission(auth.uid(), 'grievances:approve_correction'));
+
+-- Grievance Status History Policies
+CREATE POLICY "Status history read policy" ON public.grievance_status_history
+    FOR SELECT TO authenticated
+    USING (
+        grievance_id IN (SELECT id FROM public.grievances WHERE raised_by = auth.uid())
+        OR
+        public.has_permission(auth.uid(), 'grievances:view_all')
+    );
+
+CREATE POLICY "Status history insert policy" ON public.grievance_status_history
+    FOR INSERT TO authenticated
+    WITH CHECK (true);
+
+-- ----------------------------------------------------------------------------
+-- 21. Supabase Storage Bucket Setup for Documents
+-- ----------------------------------------------------------------------------
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('grievance-documents', 'grievance-documents', FALSE)
+ON CONFLICT (id) DO UPDATE SET public = FALSE;
+
+-- Storage RLS: allow authenticated users to upload documents to their own folder or grievance folder
+CREATE POLICY "Allow authenticated users to upload documents"
+ON storage.objects FOR INSERT TO authenticated
+WITH CHECK (bucket_id = 'grievance-documents');
+
+-- Storage RLS: allow users to read documents if owner or staff
+CREATE POLICY "Allow authorized users to read documents"
+ON storage.objects FOR SELECT TO authenticated
+USING (
+    bucket_id = 'grievance-documents'
+    AND (
+        auth.uid() = owner
+        OR public.has_permission(auth.uid(), 'grievances:view_all')
+    )
+);
+
+COMMIT;
