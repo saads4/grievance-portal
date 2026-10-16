@@ -27,3 +27,7 @@ node_modules
 *.tsbuildinfo
 next-env.d.ts
 Grievance_Management_Portal_PRD.md
+
+# Deployment guides & local documentation
+VERCEL_DEPLOYMENT_GUIDE.md
+DEPLOYMENT_GUIDE.md
