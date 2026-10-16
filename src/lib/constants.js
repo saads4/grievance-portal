@@ -38,3 +38,28 @@ export const MAX_FILE_SIZE_MB = 10;
 export const ALLOWED_FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
 
 export const STORAGE_BUCKET = 'grievance-documents';
+
+/**
+ * Sorts status history records in correct chronological sequence:
+ * 1. Initial submission (old_status is null or new_status is 'submitted' with no old_status) is always first
+ * 2. Logical status transition chain (e.g. from 'submitted' -> 'under_review' -> 'resolved')
+ * 3. Exact timestamp comparison
+ */
+export function sortStatusHistory(historyList) {
+  if (!historyList || historyList.length <= 1) return historyList || [];
+  return [...historyList].sort((a, b) => {
+    const isAInitial = !a.old_status && a.new_status === 'submitted';
+    const isBInitial = !b.old_status && b.new_status === 'submitted';
+    if (isAInitial && !isBInitial) return -1;
+    if (!isAInitial && isBInitial) return 1;
+
+    if (b.old_status && b.old_status === a.new_status && a.old_status !== b.new_status) {
+      return -1;
+    }
+    if (a.old_status && a.old_status === b.new_status && b.old_status !== a.new_status) {
+      return 1;
+    }
+
+    return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+  });
+}

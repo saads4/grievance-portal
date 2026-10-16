@@ -160,7 +160,19 @@ export default function NewGrievancePage() {
         throw new Error(grievanceError?.message || 'Failed to submit grievance');
       }
 
-      // 3. Upload file to private storage bucket
+      // 4. Record initial audit history immediately with timestamp preceding any auto-assignment triggers
+      const submissionTimestamp = grievance.submitted_at || new Date().toISOString();
+      const initialAuditTimestamp = new Date(new Date(submissionTimestamp).getTime() - 1000).toISOString();
+      await supabase.from('grievance_status_history').insert({
+        grievance_id: grievance.id,
+        old_status: null,
+        new_status: 'submitted',
+        changed_by: user.id,
+        remarks: 'Grievance submitted by applicant with supporting evidence.',
+        created_at: initialAuditTimestamp,
+      });
+
+      // 5. Upload file to private storage bucket
       const fileExt = file.name.split('.').pop();
       const sanitizedFileName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
       const storagePath = `${grievance.id}/${Date.now()}_${sanitizedFileName}`;
@@ -177,7 +189,7 @@ export default function NewGrievancePage() {
         // We still record the failure or alert the user
       }
 
-      // 4. Insert document record in grievance_documents
+      // 6. Insert document record in grievance_documents
       const docTypeLabel = isCorrection
         ? `Marksheet / Certificate (${correctionField})`
         : 'Payment Receipt / Transaction Proof';
@@ -191,7 +203,7 @@ export default function NewGrievancePage() {
         verification_status: 'pending',
       });
 
-      // 5. If Personal Detail Correction, insert record in grievance_corrections
+      // 7. If Personal Detail Correction, insert record in grievance_corrections
       if (isCorrection) {
         await supabase.from('grievance_corrections').insert({
           grievance_id: grievance.id,
@@ -203,16 +215,7 @@ export default function NewGrievancePage() {
         });
       }
 
-      // 6. Record initial audit history
-      await supabase.from('grievance_status_history').insert({
-        grievance_id: grievance.id,
-        old_status: null,
-        new_status: 'submitted',
-        changed_by: user.id,
-        remarks: 'Grievance submitted by applicant with supporting evidence.',
-      });
-
-      // 7. Trigger Phase 2 Email Notifications & Auto-Assignment (applicant, Admin Office, department)
+      // 8. Trigger Phase 2 Email Notifications & Auto-Assignment (applicant, Admin Office, department)
       try {
         await fetch('/api/notifications/submission', {
           method: 'POST',

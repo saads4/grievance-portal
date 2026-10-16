@@ -7,7 +7,7 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/input';
-import { STATUS_LABELS, PRIORITY_LABELS, CORRECTION_FIELDS } from '@/lib/constants';
+import { STATUS_LABELS, PRIORITY_LABELS, CORRECTION_FIELDS, sortStatusHistory } from '@/lib/constants';
 import { createClient } from '@/lib/supabase/client';
 import {
   ArrowLeft,
@@ -114,7 +114,7 @@ export default function ApplicantGrievanceDetailPage() {
         `)
         .eq('grievance_id', id)
         .order('created_at', { ascending: true });
-      setHistory(hist || []);
+      setHistory(sortStatusHistory(hist || []));
     } catch (err) {
       console.error('Error fetching detail:', err);
       setErrorMsg('Failed to load grievance details.');

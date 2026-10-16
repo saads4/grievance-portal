@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input, Textarea, Select } from '@/components/ui/input';
 import { Modal } from '@/components/ui/modal';
-import { STATUS_LABELS, PRIORITY_LABELS, CORRECTION_FIELDS } from '@/lib/constants';
+import { STATUS_LABELS, PRIORITY_LABELS, CORRECTION_FIELDS, sortStatusHistory } from '@/lib/constants';
 import { createClient } from '@/lib/supabase/client';
 import { getUserProfileAndPermissions } from '@/lib/permissions';
 import {
@@ -170,7 +170,7 @@ export default function StaffGrievanceDetailPage() {
         `)
         .eq('grievance_id', id)
         .order('created_at', { ascending: true });
-      setHistory(hist || []);
+      setHistory(sortStatusHistory(hist || []));
 
       // 6. Fetch Departments & Staff for assignment
       const { data: deptList } = await supabase.from('departments').select('id, name');
@@ -212,7 +212,7 @@ export default function StaffGrievanceDetailPage() {
 
   // Perform Document Verification
   const handleSaveDocVerification = async () => {
-    if (!verifyingDocId) return;
+    if (!verifyingDocId || !canVerify) return;
 
     try {
       const { error } = await supabase
@@ -474,8 +474,9 @@ export default function StaffGrievanceDetailPage() {
     color: 'bg-slate-50 text-slate-600',
   };
 
-  const canAssign = userProfile?.permissions?.includes('grievances:assign') || userProfile?.role === 'Admin Office';
-  const canVerify = userProfile?.permissions?.includes('grievances:verify_docs') || userProfile?.isStaff;
+  const isAdmin = userProfile?.role === 'Admin Office' || userProfile?.role?.toLowerCase().includes('admin');
+  const canAssign = userProfile?.permissions?.includes('grievances:assign') || isAdmin;
+  const canVerify = !isAdmin && (userProfile?.permissions?.includes('grievances:verify_docs') || userProfile?.role === 'Software Team' || userProfile?.role === 'Accountant');
   const canApprove = userProfile?.permissions?.includes('grievances:approve_correction') || userProfile?.role === 'Software Team';
   const canImplement = userProfile?.permissions?.includes('grievances:implement_correction') || userProfile?.role === 'Software Team';
   const canReviewPayment = userProfile?.permissions?.includes('grievances:review_payment') || userProfile?.role === 'Accountant';
