@@ -341,6 +341,148 @@ FOR EACH ROW
 EXECUTE FUNCTION public.handle_new_auth_user();
 
 -- ----------------------------------------------------------------------------
+-- 18B. Automatic Grievance Triage and Workload-Balanced Assignment Triggers
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.auto_assign_grievance()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    dept_id UUID;
+    dept_name TEXT;
+    target_role_name TEXT;
+    candidate_staff_id UUID;
+BEGIN
+    -- 1. Resolve destination department from grievance_types if not provided
+    IF NEW.current_department_id IS NULL THEN
+        SELECT gt.department_id INTO dept_id
+        FROM public.grievance_types gt
+        WHERE gt.id = NEW.type_id;
+        NEW.current_department_id := dept_id;
+    ELSE
+        dept_id := NEW.current_department_id;
+    END IF;
+
+    -- 2. Identify the target staff role from department name
+    IF dept_id IS NOT NULL THEN
+        SELECT d.name INTO dept_name
+        FROM public.departments d
+        WHERE d.id = dept_id;
+
+        IF dept_name ILIKE '%Software%' THEN
+            target_role_name := 'Software Team';
+        ELSIF dept_name ILIKE '%Account%' OR dept_name ILIKE '%Finance%' THEN
+            target_role_name := 'Accountant';
+        END IF;
+    END IF;
+
+    -- 3. If target role found, find the active staff member with the lowest active workload
+    IF target_role_name IS NOT NULL THEN
+        SELECT u.id INTO candidate_staff_id
+        FROM public.users u
+        JOIN public.roles r ON r.id = u.role_id
+        WHERE r.name = target_role_name
+          AND u.is_active = TRUE
+        ORDER BY (
+            SELECT COUNT(*)
+            FROM public.grievances g
+            WHERE g.current_assignee_id = u.id
+              AND g.status NOT IN ('resolved', 'rejected', 'closed')
+        ) ASC,
+        u.created_at ASC
+        LIMIT 1;
+
+        -- 4. If an active staff member is available, assign and transition to 'under_review'
+        IF candidate_staff_id IS NOT NULL THEN
+            NEW.current_assignee_id := candidate_staff_id;
+            IF NEW.status IS NULL OR NEW.status = 'submitted' THEN
+                NEW.status := 'under_review';
+            END IF;
+        END IF;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_auto_assign_grievance ON public.grievances;
+CREATE TRIGGER trg_auto_assign_grievance
+BEFORE INSERT ON public.grievances
+FOR EACH ROW
+EXECUTE FUNCTION public.auto_assign_grievance();
+
+CREATE OR REPLACE FUNCTION public.log_auto_grievance_assignment()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    admin_id UUID;
+    assignee_name TEXT;
+    role_name TEXT;
+BEGIN
+    IF NEW.current_assignee_id IS NOT NULL THEN
+        -- Find an Admin Office user to attribute as assigned_by, or fallback to the assignee
+        SELECT u.id INTO admin_id
+        FROM public.users u
+        JOIN public.roles r ON r.id = u.role_id
+        WHERE r.name = 'Admin Office' AND u.is_active = TRUE
+        LIMIT 1;
+
+        IF admin_id IS NULL THEN
+            admin_id := NEW.current_assignee_id;
+        END IF;
+
+        SELECT u.name, r.name INTO assignee_name, role_name
+        FROM public.users u
+        LEFT JOIN public.roles r ON r.id = u.role_id
+        WHERE u.id = NEW.current_assignee_id;
+
+        -- Insert into grievance_assignments history table
+        INSERT INTO public.grievance_assignments (
+            grievance_id,
+            assigned_to,
+            assigned_by,
+            assigned_at,
+            status,
+            remarks
+        ) VALUES (
+            NEW.id,
+            NEW.current_assignee_id,
+            admin_id,
+            now(),
+            'assigned',
+            'Auto-assigned to ' || COALESCE(assignee_name, 'staff member') || ' (' || COALESCE(role_name, 'Staff') || ') via workload-balanced routing.'
+        );
+
+        -- Record triage transition in grievance_status_history
+        INSERT INTO public.grievance_status_history (
+            grievance_id,
+            old_status,
+            new_status,
+            changed_by,
+            remarks
+        ) VALUES (
+            NEW.id,
+            'submitted',
+            'under_review',
+            admin_id,
+            'Auto-triaged & assigned to ' || COALESCE(assignee_name, 'department staff') || ' for review.'
+        );
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_log_auto_assignment ON public.grievances;
+CREATE TRIGGER trg_log_auto_assignment
+AFTER INSERT ON public.grievances
+FOR EACH ROW
+EXECUTE FUNCTION public.log_auto_grievance_assignment();
+
+-- ----------------------------------------------------------------------------
 -- 19. Initial Essential Configuration & Lookups (Zero Fake/Seeded Users)
 -- ----------------------------------------------------------------------------
 -- Standard Departments

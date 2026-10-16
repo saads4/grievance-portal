@@ -212,18 +212,15 @@ export default function NewGrievancePage() {
         remarks: 'Grievance submitted by applicant with supporting evidence.',
       });
 
-      // 7. Trigger Phase 2 Email Notifications (applicant, Admin Office, department)
-      // Fire-and-forget: notification issues never block or undo successful grievance submission
+      // 7. Trigger Phase 2 Email Notifications & Auto-Assignment (applicant, Admin Office, department)
       try {
-        fetch('/api/notifications/submission', {
+        await fetch('/api/notifications/submission', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ grievanceId: grievance.id }),
-        }).catch((notifyErr) => {
-          console.warn('[Notifications] Non-blocking submission email dispatch failed:', notifyErr);
         });
       } catch (notifyErr) {
-        console.warn('[Notifications] Exception initiating submission notifications:', notifyErr);
+        console.warn('[Notifications] Non-blocking submission dispatch completed with note:', notifyErr);
       }
 
       // 8. Route to case detail view

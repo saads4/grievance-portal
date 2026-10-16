@@ -31,6 +31,7 @@ export default function StaffQueuePage() {
   const [deptFilter, setDeptFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
+  const [assigneeFilter, setAssigneeFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   const [loading, setLoading] = useState(true);
@@ -116,6 +117,12 @@ export default function StaffQueuePage() {
           query = query.eq('priority', priorityFilter);
         }
 
+        if (assigneeFilter === 'me' && userProfile?.id) {
+          query = query.eq('current_assignee_id', userProfile.id);
+        } else if (assigneeFilter === 'unassigned') {
+          query = query.is('current_assignee_id', null);
+        }
+
         const { data, error } = await query;
 
         if (error) {
@@ -142,7 +149,7 @@ export default function StaffQueuePage() {
     }
 
     fetchQueue();
-  }, [statusFilter, deptFilter, typeFilter, priorityFilter, searchQuery, types]);
+  }, [statusFilter, deptFilter, typeFilter, priorityFilter, assigneeFilter, searchQuery, types, userProfile]);
 
   // Metric counts
   const totalInQueue = grievances.length;
@@ -234,7 +241,7 @@ export default function StaffQueuePage() {
       {/* Filter and Search Bar */}
       <Card>
         <CardContent className="p-4 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 text-xs">
             {/* Search */}
             <div className="lg:col-span-2">
               <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -298,6 +305,20 @@ export default function StaffQueuePage() {
                 <option value="high">High</option>
                 <option value="medium">Medium</option>
                 <option value="low">Low</option>
+              </Select>
+            </div>
+
+            {/* Assignee Filter */}
+            <div>
+              <Select
+                label="Assignment"
+                id="assigneeFilter"
+                value={assigneeFilter}
+                onChange={(e) => setAssigneeFilter(e.target.value)}
+              >
+                <option value="all">All Assignments</option>
+                <option value="me">Assigned to Me</option>
+                <option value="unassigned">Unassigned</option>
               </Select>
             </div>
           </div>
@@ -374,7 +395,16 @@ export default function StaffQueuePage() {
                           )}
                         </td>
                         <td className="py-3 px-4 text-slate-600">
-                          {item.assignee?.name || (
+                          {item.assignee?.name ? (
+                            <span className="inline-flex items-center space-x-1.5">
+                              <span className="font-medium text-[#343A40]">{item.assignee.name}</span>
+                              {userProfile?.id && item.current_assignee_id === userProfile.id && (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#DCE7F3] text-[#073B78]">
+                                  You
+                                </span>
+                              )}
+                            </span>
+                          ) : (
                             <span className="text-slate-400 italic">Unassigned</span>
                           )}
                         </td>

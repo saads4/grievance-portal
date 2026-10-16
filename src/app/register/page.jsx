@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardFooter } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PasswordInput } from '@/components/ui/input';
 import { createClient } from '@/lib/supabase/client';
 import { AlertCircle, ArrowLeft, CheckCircle2 } from 'lucide-react';
 
@@ -139,19 +140,17 @@ export default function RegisterPage() {
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
               />
-              <Input
+              <PasswordInput
                 label="Create Password (min 6 characters)"
                 id="password"
-                type="password"
                 required
                 placeholder="••••••••"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
-              <Input
+              <PasswordInput
                 label="Confirm Password"
                 id="confirmPassword"
-                type="password"
                 required
                 placeholder="••••••••"
                 value={confirmPassword}

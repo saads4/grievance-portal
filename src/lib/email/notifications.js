@@ -1,5 +1,6 @@
 import { createAdminClient } from '@/lib/supabase/admin';
 import { sendEmail } from './resend';
+import { autoAssignGrievance } from '@/lib/grievances/autoAssign';
 import {
   renderApplicantSubmissionEmail,
   renderAdminOfficeSubmissionEmail,
@@ -95,6 +96,13 @@ export async function sendSubmissionNotifications({ grievanceId, requestOrigin }
   const baseUrl = resolveAppUrl(requestOrigin);
 
   try {
+    // Auto-assign grievance if not already assigned (ensures zero manual admin intervention needed)
+    try {
+      await autoAssignGrievance(adminSupabase, grievanceId);
+    } catch (assignErr) {
+      console.warn('[Notification Service] Auto-assignment check non-blocking warning:', assignErr);
+    }
+
     // 1. Fetch complete grievance details
     const { data: grievance, error: grvError } = await adminSupabase
       .from('grievances')
@@ -107,11 +115,17 @@ export async function sendSubmissionNotifications({ grievanceId, requestOrigin }
         priority,
         submitted_at,
         current_department_id,
+        current_assignee_id,
         users:raised_by (
           id,
           name,
           email,
           phone
+        ),
+        assignee:current_assignee_id (
+          id,
+          name,
+          email
         ),
         grievance_types:type_id (
           id,
@@ -307,6 +321,11 @@ export async function sendSubmissionNotifications({ grievanceId, requestOrigin }
             }
           });
         }
+      }
+
+      // Explicitly include the directly assigned staff member's email
+      if (grievance.assignee?.email) {
+        deptEmails.add(grievance.assignee.email);
       }
     } catch (err) {
       console.warn('[Notification Service] Error resolving department emails from DB:', err.message);
