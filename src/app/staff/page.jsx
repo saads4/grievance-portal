@@ -154,7 +154,7 @@ export default function StaffQueuePage() {
   // Metric counts
   const totalInQueue = grievances.length;
   const pendingTriage = grievances.filter((g) => g.status === 'submitted').length;
-  const inProgressCount = grievances.filter((g) => ['under_review', 'in_progress'].includes(g.status)).length;
+  const underReviewCount = grievances.filter((g) => g.status === 'under_review').length;
   const resolvedCount = grievances.filter((g) => g.status === 'resolved').length;
 
   return (
@@ -213,9 +213,9 @@ export default function StaffQueuePage() {
           <CardContent className="p-4 flex items-center justify-between">
             <div>
               <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                Active Processing
+                Under Review
               </p>
-              <p className="text-2xl font-bold text-amber-600 mt-0.5">{inProgressCount}</p>
+              <p className="text-2xl font-bold text-amber-600 mt-0.5">{underReviewCount}</p>
             </div>
             <div className="w-8 h-8 rounded bg-amber-50 flex items-center justify-center text-amber-600">
               <Clock className="w-4 h-4" />
@@ -270,8 +270,6 @@ export default function StaffQueuePage() {
                 <option value="all">All Statuses</option>
                 <option value="submitted">Submitted (Needs Triage)</option>
                 <option value="under_review">Under Review</option>
-                <option value="in_progress">In Progress</option>
-                <option value="awaiting_information">Awaiting Information</option>
                 <option value="resolved">Resolved</option>
                 <option value="rejected">Rejected</option>
                 <option value="closed">Closed</option>

@@ -1,8 +1,6 @@
 export const GRIEVANCE_STATUSES = {
   SUBMITTED: 'submitted',
   UNDER_REVIEW: 'under_review',
-  AWAITING_INFORMATION: 'awaiting_information',
-  IN_PROGRESS: 'in_progress',
   RESOLVED: 'resolved',
   REJECTED: 'rejected',
   CLOSED: 'closed',

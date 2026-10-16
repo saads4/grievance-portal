@@ -982,8 +982,6 @@ export default function StaffGrievanceDetailPage() {
           >
             <option value="submitted">Submitted (Under Triage)</option>
             <option value="under_review">Under Review</option>
-            <option value="in_progress">In Progress</option>
-            <option value="awaiting_information">Awaiting Information from Applicant</option>
             <option value="resolved">Resolved (Work Complete)</option>
             <option value="rejected">Rejected (With Stated Reason)</option>
             <option value="closed">Closed (Administratively Archived)</option>

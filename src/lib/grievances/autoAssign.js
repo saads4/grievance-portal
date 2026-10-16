@@ -92,7 +92,7 @@ export async function autoAssignGrievance(adminSupabase, grievanceId) {
     }
 
     // 3. Find active staff members with the target role
-    const { data: candidates, error: candidateErr } = await adminSupabase
+    let { data: candidates, error: candidateErr } = await adminSupabase
       .from('users')
       .select(`
         id,
@@ -107,9 +107,30 @@ export async function autoAssignGrievance(adminSupabase, grievanceId) {
       .eq('is_active', true)
       .eq('roles.name', targetRoleName);
 
+    // Fallback: If no staff found with target role, route to active Admin Office or any available staff
     if (candidateErr || !candidates || candidates.length === 0) {
-      console.warn(`[AutoAssign] No active staff found for role "${targetRoleName}". Case remains in department queue.`);
-      return { success: true, skipped: true, reason: 'no_active_staff_available' };
+      console.warn(`[AutoAssign] No active staff found for role "${targetRoleName}". Falling back to active Admin Office/staff.`);
+      const { data: fallbackStaff } = await adminSupabase
+        .from('users')
+        .select(`
+          id,
+          name,
+          email,
+          created_at,
+          roles!inner (
+            id,
+            name
+          )
+        `)
+        .eq('is_active', true)
+        .neq('roles.name', 'Admission Applicant');
+
+      if (fallbackStaff && fallbackStaff.length > 0) {
+        candidates = fallbackStaff;
+      } else {
+        console.warn('[AutoAssign] Zero staff accounts found in database. Case remains unassigned.');
+        return { success: true, skipped: true, reason: 'no_staff_registered_in_system' };
+      }
     }
 
     // 4. Calculate active workload (unresolved cases) for each candidate to achieve balanced assignment
